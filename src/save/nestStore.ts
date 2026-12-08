@@ -1,7 +1,7 @@
 import { randomCode } from '../core/util';
 import type { RatId } from '../core/types';
 import { isNest, MAX_NEST_BYTES, mergeNest, newNest, NEST_CODE_RE, type Nest } from './nestModel';
-import { supabase } from '../net/backend';
+import { backend, supabase } from '../net/backend';
 
 // Client-side Nest storage: the server (our Node server or Supabase) is the shared source of
 // truth; localStorage is a cache + offline fallback. Every save merges, so nothing is clobbered.
@@ -142,13 +142,19 @@ export class SupabaseNests implements RemoteNests {
 export class NestStore {
   serverOk = true;
   lastError = '';
+  /** False when this build has nowhere to share Nests (saves stay on this device). */
+  readonly shared: boolean;
 
-  constructor(private remote: RemoteNests = defaultRemote()) {}
+  constructor(private remote: RemoteNests | null = defaultRemote()) {
+    this.shared = !!remote;
+    if (!remote) this.serverOk = false;
+  }
 
   async load(code: string): Promise<Nest> {
     const local = readLocal(code);
     let remote: Nest | null = null;
     try {
+      if (!this.remote) throw new Error('no shared storage');
       remote = await this.remote.load(code);
       this.serverOk = true;
     } catch (e) {
@@ -165,6 +171,7 @@ export class NestStore {
   async save(n: Nest): Promise<Nest> {
     n.updated = Date.now();
     writeLocal(n);
+    if (!this.remote) return n;
     try {
       const merged = await this.remote.save(n);
       this.serverOk = true;
@@ -178,9 +185,10 @@ export class NestStore {
   }
 }
 
-function defaultRemote(): RemoteNests {
+function defaultRemote(): RemoteNests | null {
   const sb = supabase();
-  return sb ? new SupabaseNests((fn, args) => sb.rpc(fn, args)) : new ServerNests();
+  if (sb) return new SupabaseNests((fn, args) => sb.rpc(fn, args));
+  return backend() === 'none' ? null : new ServerNests();
 }
 
 export function touchMember(n: Nest, p: Player, rat: RatId): void {

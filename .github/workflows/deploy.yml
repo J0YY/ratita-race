@@ -28,6 +28,8 @@ jobs:
       - name: Build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Static hosting: there is no Node server behind this site.
+          VITE_STATIC: '1'
           # The publishable (anon) key is meant to ship in the browser; set these as
           # repository variables (or secrets) under Settings → Secrets and variables → Actions.
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
@@ -35,7 +37,7 @@ jobs:
           VITE_ICE_SERVERS: ${{ vars.VITE_ICE_SERVERS || secrets.VITE_ICE_SERVERS }}
         run: |
           if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_PUBLISHABLE_KEY" ]; then
-            echo "::warning::VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY not set: online play and shared Nests will be off on this build."
+            echo "::warning::VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY not set: online play and shared Nests are off on this build (the game says so)."
           fi
           npm run build
       - uses: actions/upload-pages-artifact@v3

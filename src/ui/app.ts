@@ -133,7 +133,7 @@ export class App {
           <button class="big" id="nest">🪺 Your Nest <small>shared save · catch up on your partner's runs</small></button>
           <button id="how">How to play</button>
         </div>
-        <div class="foot">Nest <b>${n.code}</b> · furthest: ${esc(CHECKPOINTS[furthest] ?? '—')} · ${this.store.serverOk ? 'synced ✓' : 'offline (saved on this device)'}</div>
+        <div class="foot">Nest <b>${n.code}</b> · furthest: ${esc(CHECKPOINTS[furthest] ?? '—')} · ${this.store.serverOk ? 'synced ✓' : this.store.shared ? 'offline (saved on this device)' : 'saved on this device'}</div>
       </div>`,
       'title',
     );
@@ -323,7 +323,13 @@ export class App {
             <option value="2" ${n.settings.waitForMe === 2 ? 'selected' : ''}>Don't get more than 2 checkpoints ahead</option>
           </select>
           <p class="dim">Applies to solo play. Online co-op is never capped.</p>
-          <p class="dim">Server: ${this.store.serverOk ? 'connected ✓' : 'offline. Progress is saved on this device and syncs when the server is back.'}</p>
+          <p class="dim">${
+            !this.store.shared
+              ? 'Sharing isn\'t set up on this copy of the game, so this Nest lives on this device only.'
+              : this.store.serverOk
+                ? 'Server: connected ✓'
+                : 'Server: offline. Progress is saved on this device and syncs when the server is back.'
+          }</p>
         </div>
         <div><h3>Checkpoints</h3>${rows}</div>
       </div>
