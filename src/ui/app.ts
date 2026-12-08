@@ -1,6 +1,6 @@
 import { Game, type CompleteStats, type GameConfig } from '../game/game';
 import { ComboDevice, connectedGamepads, keyboard, splitScreenDevices } from '../input/input';
-import { NetClient } from '../net/net';
+import { makeNet } from '../net/backend';
 import { getNestCode, getPlayer, NestStore, setNestCode, setPlayerName, type Player } from '../save/nestStore';
 import { type Nest, type PlayMode } from '../save/nestModel';
 import { unpackTape } from '../sim/echo';
@@ -241,7 +241,7 @@ export class App {
   }
 
   private async host(rat: RatId, cp: number): Promise<void> {
-    const net = new NetClient();
+    const net = makeNet();
     try {
       this.show('<h2>Connecting…</h2>');
       await net.connect();
@@ -257,7 +257,7 @@ export class App {
   private async join(codeRaw: string): Promise<void> {
     const code = codeRaw.trim().toUpperCase();
     if (code.length !== 4) return this.onlineSetup('sourdough', 'Codes are 4 characters.');
-    const net = new NetClient();
+    const net = makeNet();
     try {
       this.show(`<h2>Joining ${esc(code)}…</h2>`);
       await net.connect();

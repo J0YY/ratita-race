@@ -156,7 +156,9 @@ The vertical slice is a **browser game**. Nothing to install for players, and a 
 
 ### Stack
 - **TypeScript + Three.js**, bundled with **Vite**. Toon-shaded procedural art (no asset pipeline yet), WebAudio-synthesized sound and music.
-- **Node server** (`server/server.ts`): a WebSocket relay for online rooms plus a tiny JSON API for Nests. In production it also serves the built game.
+- **Online backend, two options** (picked at build time, `src/net/backend.ts`):
+  - **Supabase (hosted build):** Realtime presence + broadcast act as the lobby and WebRTC signaling (`src/net/signal.ts`). Gameplay runs over an ordered WebRTC data channel between the two browsers (`src/net/p2p.ts`). If ICE fails, it relays through broadcast, batched at 10 Hz (~20 msgs/s for a pair, well under the free tier's 100/s), and the renderer buffers an extra 100 ms. Nests live in Postgres behind `get_nest` / `save_nest` (`supabase/migrations/`), with compare-and-swap on a version number plus merge-and-retry. The site itself is static on GitHub Pages (`.github/workflows/deploy.yml`).
+  - **Node server** (`server/server.ts`): a WebSocket relay for online rooms plus a tiny JSON API for Nests. In production it also serves the built game.
 - **Custom physics**: axis-separated AABB collision with step-up, one-way platforms, moving-platform carry and raycasts. Fixed 60 Hz simulation with render interpolation.
 
 ### Controller slots (the core trick)
@@ -169,7 +171,7 @@ Each rat is driven by one slot: `local` (keyboard/mouse/gamepad), `remote` (onli
 ### Networking (real-time)
 - **Host-authoritative world, owner-authoritative rats.** Each player simulates their own rat and streams snapshots at 20 Hz; the other side interpolates about 110 ms behind.
 - **World entities** (doors, bubbles, valves, the boss) run only on the host and sync as 15 Hz deltas with a full snapshot every 2 s. Guests send gameplay events (hack, chew, blow bubble…) to the host.
-- **Drop-in/drop-out:** if a partner disconnects, their rat becomes `parked: follow`. If the host leaves, the server promotes the guest to host. Online rat swaps use a request/accept handshake.
+- **Drop-in/drop-out:** if a partner disconnects, their rat becomes `parked: follow`. If the host leaves, the guest is promoted to host. Online rat swaps use a request/accept handshake.
 
 ### Nests (async save)
 - One JSON document per Nest code on the server, **merged on every write** (furthest progress, earliest clears, newest segment recordings, union of badges). Writes fall back to localStorage when the server is unreachable.

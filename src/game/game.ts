@@ -31,7 +31,7 @@ import { BubbleSystem } from '../world/bubbles';
 import { Brewno } from '../world/boss';
 import { buildMicrokitchen, type LevelInfo } from '../levels/microkitchen';
 import { Hud, type ViewportHud } from '../ui/hud';
-import type { NetClient } from '../net/net';
+import type { GameNet } from '../net/types';
 import { progressCap, recapFor, type Nest, type PlayMode } from '../save/nestModel';
 import { touchMember, type NestStore, type Player } from '../save/nestStore';
 
@@ -49,7 +49,7 @@ export interface GameConfig {
   myRat: RatId;
   /** One device per local viewport (split: two). */
   devices: InputDevice[];
-  net?: NetClient;
+  net?: GameNet;
   peerName?: string;
   nest: Nest;
   nestStore: NestStore;
@@ -125,7 +125,7 @@ export class Game implements GameAPI {
   private completed = false;
 
   // network
-  private net?: NetClient;
+  private net?: GameNet;
   private host = true;
   private netRatTimer = 0;
   private netWorldTimer = 0;
@@ -1327,7 +1327,7 @@ export class Game implements GameAPI {
   // Networking
   // =====================================================================================
 
-  private hookNet(net: NetClient): void {
+  private hookNet(net: GameNet): void {
     net.onRelay = (d) => this.onNet(d);
     net.onPeer = (on) => {
       const other = otherRat(this.cfg.myRat);
@@ -1451,7 +1451,7 @@ export class Game implements GameAPI {
       if (c.offset === null || off < c.offset) c.offset = off;
     }
     c.offset! += 0.02; // let it drift up slowly in case the minimum was a fluke
-    const renderT = performance.now() - c.offset! - INTERP_MS;
+    const renderT = performance.now() - c.offset! - INTERP_MS - (this.net?.extraDelayMs ?? 0);
     const buf = c.buf;
     let snap: RatSnap;
     if (renderT <= buf[0].s.t) snap = buf[0].s;
@@ -1631,7 +1631,8 @@ export class Game implements GameAPI {
     const bb = boss?.bossBar();
     this.hud.setBoss(!!bb?.visible, bb?.name, bb?.frac);
     if (this.net) {
-      const peer = this.net.peerHere ? `${this.peerName} · ${Math.round(this.net.rtt)} ms` : 'waiting for partner…';
+      const link = this.net.link === 'relay' ? ' · relayed' : this.net.link === 'direct' ? ' · direct' : '';
+      const peer = this.net.peerHere ? `${this.peerName} · ${Math.round(this.net.rtt)} ms${link}` : 'waiting for partner…';
       this.hud.setNet(`<b>ONLINE</b> ${this.net.room} · ${this.host ? 'host' : 'guest'} · ${peer}${this.debug ? ` · ${(this.net.bytesOut / 1024).toFixed(1)} KB/s` : ''}`);
     } else if (this.debug) {
       const p = this.rats[this.vps[0].rat].pos;

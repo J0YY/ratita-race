@@ -2,7 +2,9 @@
 // browser is the authority for puzzles/boss, and each player is authoritative over the rat
 // they control (so movement always feels instant).
 
-export type Role = 'host' | 'guest';
+import type { GameNet, Role } from './types';
+
+export type { Role } from './types';
 
 type ServerMsg =
   | { t: 'created'; room: string }
@@ -13,7 +15,9 @@ type ServerMsg =
   | { t: 'relay'; d: unknown }
   | { t: 'pong'; id: number };
 
-export class NetClient {
+export class NetClient implements GameNet {
+  readonly link = 'server';
+  readonly extraDelayMs = 0;
   ws: WebSocket | null = null;
   role: Role = 'host';
   room = '';

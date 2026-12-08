@@ -1,9 +1,10 @@
 import { randomCode } from '../core/util';
 import type { RatId } from '../core/types';
-import { isNest, mergeNest, newNest, NEST_CODE_RE, type Nest } from './nestModel';
+import { isNest, MAX_NEST_BYTES, mergeNest, newNest, NEST_CODE_RE, type Nest } from './nestModel';
+import { supabase } from '../net/backend';
 
-// Client-side Nest storage: the server is the shared source of truth; localStorage is a
-// cache + offline fallback. Every save merges, so nothing is ever clobbered.
+// Client-side Nest storage: the server (our Node server or Supabase) is the shared source of
+// truth; localStorage is a cache + offline fallback. Every save merges, so nothing is clobbered.
 
 const LS_PLAYER = 'ratrace.player';
 const LS_NEST_CODE = 'ratrace.nestCode';
@@ -76,19 +77,79 @@ function writeLocal(n: Nest): void {
   }
 }
 
+/** Where shared Nests live: our Node server, or Supabase (two SQL functions; see supabase/migrations). */
+interface RemoteNests {
+  load(code: string): Promise<Nest | null>;
+  /** Save, merging with whatever is stored; returns the merged result. */
+  save(n: Nest): Promise<Nest>;
+}
+
+class ServerNests implements RemoteNests {
+  async load(code: string): Promise<Nest | null> {
+    const r = await fetch(`/api/nest/${code}`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    return isNest(j) ? j : null;
+  }
+
+  async save(n: Nest): Promise<Nest> {
+    const r = await fetch(`/api/nest/${n.code}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(n) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const merged = await r.json();
+    return isNest(merged) ? merged : n;
+  }
+}
+
+type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+
+/** Supabase: compare-and-swap on a version number, merging and retrying on conflict. */
+export class SupabaseNests implements RemoteNests {
+  private versions = new Map<string, { ver: number; nest: Nest | null }>();
+
+  constructor(private rpc: Rpc) {}
+
+  async load(code: string): Promise<Nest | null> {
+    const { data, error } = await this.rpc('get_nest', { p_code: code });
+    if (error) throw new Error(error.message);
+    const row = (data as { nest: unknown; ver: number }[] | null)?.[0];
+    const nest = row && isNest(row.nest) ? row.nest : null;
+    this.versions.set(code, { ver: nest ? row!.ver : 0, nest });
+    return nest;
+  }
+
+  async save(n: Nest): Promise<Nest> {
+    if (!this.versions.has(n.code)) await this.load(n.code);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const known = this.versions.get(n.code)!;
+      const merged = known.nest ? { ...mergeNest(known.nest, n), code: n.code } : n;
+      if (JSON.stringify(merged).length > MAX_NEST_BYTES) throw new Error('Nest too large');
+      const { data, error } = await this.rpc('save_nest', { p_code: n.code, p_data: merged, p_version: known.ver });
+      if (error) throw new Error(error.message);
+      const row = (data as { ok: boolean; nest: unknown; ver: number }[] | null)?.[0];
+      if (!row) throw new Error('No answer from save_nest');
+      if (row.ok) {
+        this.versions.set(n.code, { ver: row.ver, nest: merged });
+        return merged;
+      }
+      // Someone saved in between: merge with their copy and try again.
+      this.versions.set(n.code, { ver: row.ver, nest: isNest(row.nest) ? row.nest : null });
+    }
+    throw new Error('Nest is busy — try again');
+  }
+}
+
 export class NestStore {
   serverOk = true;
   lastError = '';
+
+  constructor(private remote: RemoteNests = defaultRemote()) {}
 
   async load(code: string): Promise<Nest> {
     const local = readLocal(code);
     let remote: Nest | null = null;
     try {
-      const r = await fetch(`/api/nest/${code}`);
-      if (r.ok) {
-        const j = await r.json();
-        if (isNest(j)) remote = j;
-      } else if (r.status !== 404) throw new Error(`HTTP ${r.status}`);
+      remote = await this.remote.load(code);
       this.serverOk = true;
     } catch (e) {
       this.serverOk = false;
@@ -100,25 +161,26 @@ export class NestStore {
     return n;
   }
 
-  /** Save (merging with whatever is on the server) and return the merged result. */
+  /** Save (merging with whatever is stored remotely) and return the merged result. */
   async save(n: Nest): Promise<Nest> {
     n.updated = Date.now();
     writeLocal(n);
     try {
-      const r = await fetch(`/api/nest/${n.code}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(n) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const merged = await r.json();
+      const merged = await this.remote.save(n);
       this.serverOk = true;
-      if (isNest(merged)) {
-        writeLocal(merged);
-        return merged;
-      }
+      writeLocal(merged);
+      return merged;
     } catch (e) {
       this.serverOk = false;
       this.lastError = String(e);
     }
     return n;
   }
+}
+
+function defaultRemote(): RemoteNests {
+  const sb = supabase();
+  return sb ? new SupabaseNests((fn, args) => sb.rpc(fn, args)) : new ServerNests();
 }
 
 export function touchMember(n: Nest, p: Player, rat: RatId): void {
