@@ -23,7 +23,7 @@ import { CameraRig } from '../render/camera';
 import { textSprite } from '../render/materials';
 import { sfx, type SfxName } from '../audio/sfx';
 import type { DeviceState, Dir, InputDevice } from '../input/input';
-import { keyboard } from '../input/input';
+import { ComboDevice, keyboard } from '../input/input';
 import { Builder } from '../world/builder';
 import { Entity, type GameAPI, type Interaction, type Speaker } from '../world/entity';
 import { Badge, Checkpoint, EchoStation, Flame, Hazard, Pedestal } from '../world/entities';
@@ -467,8 +467,12 @@ export class Game implements GameAPI {
     if (p) {
       sfx.stopAllLoops();
       if (document.pointerLockElement) document.exitPointerLock();
+    } else {
+      // Buttons held while closing the menu (Ⓑ, Start) aren't fresh presses in game.
+      for (const vp of this.vps) (vp.device as { primeEdges?: () => void }).primeEdges?.();
     }
-    if (this.usesMouse()) this.hud.setClickToPlay(!p && !document.pointerLockElement);
+    const padPlay = this.vps[0]?.device instanceof ComboDevice && this.vps[0].device.padRecentlyUsed();
+    if (this.usesMouse()) this.hud.setClickToPlay(!p && !document.pointerLockElement && !padPlay);
   }
 
   // =====================================================================================
@@ -557,6 +561,8 @@ export class Game implements GameAPI {
 
   private pollDevice(vp: Viewport, dt: number): DeviceState {
     const ds = (vp.device as InputDevice & { poll(dt?: number): DeviceState }).poll(dt);
+    // Playing on a controller: no need to click for mouse look.
+    if (vp.device instanceof ComboDevice && vp.device.padRecentlyUsed() && !document.pointerLockElement) this.hud.setClickToPlay(false);
     vp.lookX += ds.lookX;
     vp.lookY += ds.lookY;
     vp.rotate = (ds.b.camRight.down ? 1 : 0) - (ds.b.camLeft.down ? 1 : 0);

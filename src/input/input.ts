@@ -360,7 +360,7 @@ const PAD_LABEL: Record<Action, string> = {
 
 export class GamepadDevice implements InputDevice {
   readonly usesMouse = false;
-  private prev: boolean[] = [];
+  private prev: boolean[] | null = null;
   private dirEdge = new DirEdge();
   lookSpeed = 3.2; // rad/s at full deflection
   constructor(
@@ -378,6 +378,11 @@ export class GamepadDevice implements InputDevice {
     return !!this.pad();
   }
 
+  /** Forget button history: whatever is held on the next poll doesn't count as a press. */
+  primeEdges(): void {
+    this.prev = null;
+  }
+
   poll(dt = 1 / 60): DeviceState {
     const p = this.pad();
     const b = emptyButtons();
@@ -388,10 +393,13 @@ export class GamepadDevice implements InputDevice {
     const lx = dz(p.axes[2] ?? 0);
     const ly = dz(p.axes[3] ?? 0);
     const now = p.buttons.map((x) => x.pressed || x.value > 0.4);
+    // First read: treat whatever is already held (e.g. Ⓐ from the menu) as old news.
+    if (!this.prev) this.prev = now;
+    const prev = this.prev;
     for (const a of ACTIONS) {
       for (const i of PAD_MAP[a]) {
         const d = !!now[i];
-        const was = !!this.prev[i];
+        const was = !!prev[i];
         b[a].down ||= d;
         b[a].pressed ||= d && !was;
         b[a].released ||= !d && was;
@@ -400,10 +408,10 @@ export class GamepadDevice implements InputDevice {
     // D-pad up/down also act as directional presses.
     let dir = this.dirEdge.update(mx, my);
     if (!dir) {
-      if (now[12] && !this.prev[12]) dir = 'up';
-      else if (now[13] && !this.prev[13]) dir = 'down';
-      else if (now[14] && !this.prev[14]) dir = 'left';
-      else if (now[15] && !this.prev[15]) dir = 'right';
+      if (now[12] && !prev[12]) dir = 'up';
+      else if (now[13] && !prev[13]) dir = 'down';
+      else if (now[14] && !prev[14]) dir = 'left';
+      else if (now[15] && !prev[15]) dir = 'right';
     }
     this.prev = now;
     const mag = Math.min(1, Math.hypot(mx, my));
@@ -443,9 +451,64 @@ export const makeSoloKeyboard = () => new KeyboardDevice('kbm', 'Keyboard + Mous
 export const makeLeftKeyboard = () => new KeyboardDevice('kb-left', 'Keyboard (left side)', LEFT_LAYOUT, false);
 export const makeRightKeyboard = () => new KeyboardDevice('kb-right', 'Keyboard (right side)', RIGHT_LAYOUT, false);
 
-export function connectedGamepads(): number[] {
+export function gamepadList(): Gamepad[] {
   if (typeof navigator === 'undefined' || !navigator.getGamepads) return [];
-  return [...navigator.getGamepads()].filter((p): p is Gamepad => !!p).map((p) => p.index);
+  let list: (Gamepad | null)[];
+  try {
+    list = [...navigator.getGamepads()];
+  } catch {
+    return []; // e.g. blocked by a permissions policy
+  }
+  return list
+    .filter((p): p is Gamepad => !!p && p.connected !== false && p.buttons.length > 0)
+    .sort((a, b) => Number(b.mapping === 'standard') - Number(a.mapping === 'standard') || a.index - b.index);
+}
+
+/** Indices of usable controllers, standard-mapped ones first. */
+export function connectedGamepads(): number[] {
+  return gamepadList().map((p) => p.index);
+}
+
+/** Short, friendly controller name from the browser's id string. */
+export function padName(p: Gamepad): string {
+  const id = p.id.toLowerCase();
+  if (/xbox|xinput|045e/.test(id)) return 'Xbox controller';
+  if (/dualsense|0ce6/.test(id)) return 'DualSense';
+  if (/dualshock|playstation|054c/.test(id)) return 'PlayStation controller';
+  if (/pro controller|057e/.test(id)) return 'Switch Pro Controller';
+  if (/8bitdo|2dc8/.test(id)) return '8BitDo controller';
+  const clean = p.id.replace(/\(.*?\)/g, '').replace(/[0-9a-f]{4}-[0-9a-f]{4}-/i, '').trim();
+  return clean.slice(0, 32) || 'Controller';
+}
+
+type PadListener = (pads: Gamepad[], change: { pad: Gamepad; on: boolean } | null) => void;
+const padListeners = new Set<PadListener>();
+let padWatchOn = false;
+let lastPadIds = '';
+
+/**
+ * Tell me when controllers come and go. Browsers only reveal a controller after a button
+ * press while the page is focused, so we listen for the events and also poll as a fallback
+ * (some browsers are unreliable about firing them).
+ */
+export function watchGamepads(fn: PadListener): () => void {
+  padListeners.add(fn);
+  if (!padWatchOn && typeof window !== 'undefined') {
+    padWatchOn = true;
+    const fire = (change: { pad: Gamepad; on: boolean } | null) => {
+      const pads = gamepadList();
+      lastPadIds = pads.map((p) => `${p.index}:${p.id}`).join('|');
+      for (const l of padListeners) l(pads, change);
+    };
+    window.addEventListener('gamepadconnected', (e) => fire({ pad: (e as GamepadEvent).gamepad, on: true }));
+    window.addEventListener('gamepaddisconnected', (e) => fire({ pad: (e as GamepadEvent).gamepad, on: false }));
+    setInterval(() => {
+      const pads = gamepadList();
+      const ids = pads.map((p) => `${p.index}:${p.id}`).join('|');
+      if (ids !== lastPadIds) fire(null);
+    }, 500);
+  }
+  return () => padListeners.delete(fn);
 }
 
 /** Pick devices for local split-screen: gamepads first, then keyboard halves. */
@@ -456,49 +519,64 @@ export function splitScreenDevices(): [InputDevice, InputDevice] {
   return [makeLeftKeyboard(), makeRightKeyboard()];
 }
 
-/** Keyboard+mouse that also listens to the first gamepad (for solo / online). */
+/** Keyboard+mouse that also listens to every connected gamepad (for solo / online). */
 export class ComboDevice implements InputDevice {
   readonly id = 'combo';
   readonly name = 'Keyboard/Mouse or Gamepad';
   readonly usesMouse = true;
   private kb = makeSoloKeyboard();
-  private pad: GamepadDevice | null = null;
+  private pads = new Map<number, GamepadDevice>();
+  private lastPad: GamepadDevice | null = null;
   private lastPadUse = -Infinity;
 
   connected(): boolean {
     return true;
   }
 
-  poll(): DeviceState {
+  poll(dt = 1 / 60): DeviceState {
     const k = this.kb.poll();
-    const pads = connectedGamepads();
-    if (pads.length && (!this.pad || !this.pad.connected())) this.pad = new GamepadDevice('pad', 'Gamepad', pads[0]);
-    if (!this.pad || !this.pad.connected()) return k;
-    const g = this.pad.poll();
-    const padActive = Math.hypot(g.mx, g.my) > 0 || Math.hypot(g.lookX, g.lookY) > 0 || ACTIONS.some((a) => g.b[a].down);
-    if (padActive) this.lastPadUse = performance.now();
+    const live = new Set(connectedGamepads());
+    for (const i of live) if (!this.pads.has(i)) this.pads.set(i, new GamepadDevice(`pad${i}`, `Gamepad ${i + 1}`, i));
+    for (const i of [...this.pads.keys()]) if (!live.has(i)) this.pads.delete(i);
+    if (!this.pads.size) return k;
+
     const b = emptyButtons();
-    for (const a of ACTIONS) {
-      merge(b[a], k.b[a]);
-      merge(b[a], g.b[a]);
+    for (const a of ACTIONS) merge(b[a], k.b[a]);
+    let mx = 0;
+    let my = 0;
+    let lookX = k.lookX;
+    let lookY = k.lookY;
+    let dir = k.dir;
+    for (const pad of this.pads.values()) {
+      const g = pad.poll(dt);
+      const active = Math.hypot(g.mx, g.my) > 0 || Math.hypot(g.lookX, g.lookY) > 0 || ACTIONS.some((a) => g.b[a].down) || !!g.dir;
+      if (active) {
+        this.lastPadUse = performance.now();
+        this.lastPad = pad;
+      }
+      for (const a of ACTIONS) merge(b[a], g.b[a]);
+      if (Math.hypot(g.mx, g.my) > Math.hypot(mx, my)) {
+        mx = g.mx;
+        my = g.my;
+      }
+      lookX += g.lookX;
+      lookY += g.lookY;
+      dir ??= g.dir;
     }
     const useKeys = Math.hypot(k.mx, k.my) > 0;
-    return {
-      mx: useKeys ? k.mx : g.mx,
-      my: useKeys ? k.my : g.my,
-      lookX: k.lookX + g.lookX,
-      lookY: k.lookY + g.lookY,
-      b,
-      dir: k.dir ?? g.dir,
-    };
+    return { mx: useKeys ? k.mx : mx, my: useKeys ? k.my : my, lookX, lookY, b, dir };
   }
 
-  /** True if the gamepad was used in the last few seconds (to pick prompt labels). */
+  primeEdges(): void {
+    for (const p of this.pads.values()) p.primeEdges();
+  }
+
+  /** True if a gamepad was used in the last few seconds (to pick prompt labels). */
   padRecentlyUsed(): boolean {
     return performance.now() - this.lastPadUse < 4000;
   }
 
   label(a: Action): string {
-    return this.padRecentlyUsed() && this.pad ? this.pad.label(a) : this.kb.label(a);
+    return this.padRecentlyUsed() && this.lastPad ? this.lastPad.label(a) : this.kb.label(a);
   }
 }

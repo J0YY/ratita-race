@@ -1,5 +1,6 @@
 import { Game, type CompleteStats, type GameConfig } from '../game/game';
-import { ComboDevice, connectedGamepads, keyboard, splitScreenDevices } from '../input/input';
+import { ComboDevice, gamepadList, keyboard, padName, splitScreenDevices, watchGamepads } from '../input/input';
+import { PadMenuNav } from '../input/padnav';
 import { makeNet } from '../net/backend';
 import { getNestCode, getPlayer, NestStore, setNestCode, setPlayerName, type Player } from '../save/nestStore';
 import { type Nest, type PlayMode } from '../save/nestModel';
@@ -58,13 +59,31 @@ export class App {
   private nest: Nest | null = null;
   private settings = loadSettings();
   private pauseOpen = false;
+  private padNav: PadMenuNav;
+  private padToast: HTMLDivElement;
+  private padToastTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Screens that show controller info set this so they redraw when one connects. */
+  private rerenderOnPads: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.stage = document.createElement('div');
     this.stage.className = 'stage';
     this.menu = document.createElement('div');
     this.menu.className = 'menu';
-    root.append(this.stage, this.menu);
+    this.padToast = document.createElement('div');
+    this.padToast.className = 'pad-toast';
+    root.append(this.stage, this.menu, this.padToast);
+    this.padNav = new PadMenuNav({
+      root: () => (this.menu.style.display === 'none' ? null : this.menu),
+      back: () => this.padBack(),
+      start: () => {
+        if (this.pauseOpen) this.resume();
+      },
+    });
+    watchGamepads((_pads, change) => {
+      if (change) this.showPadToast(`🎮 ${padName(change.pad)} ${change.on ? 'connected' : 'disconnected'}${change.on && change.pad.mapping !== 'standard' ? ' · unusual button layout, some buttons may be swapped' : ''}`);
+      this.rerenderOnPads?.();
+    });
     sfx.setVolume(this.settings.volume);
     sfx.setMusicVolume(this.settings.music);
     window.addEventListener('keydown', (e) => {
@@ -96,11 +115,27 @@ export class App {
   }
 
   private show(html: string, cls = ''): void {
+    this.rerenderOnPads = null;
     this.menu.className = `menu ${cls}`;
     this.menu.innerHTML = html;
     this.menu.style.display = '';
     keyboard.suspended = false;
     this.menu.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => sfx.play('ui')));
+    this.padNav.menuChanged();
+  }
+
+  /** Controller Ⓑ: the screen's Back/Done button, or resume from the pause menu. */
+  private padBack(): void {
+    const btn = this.menu.querySelector<HTMLElement>('#back, #done');
+    if (btn) btn.click();
+    else if (this.pauseOpen && this.menu.querySelector('#resume')) this.resume();
+  }
+
+  private showPadToast(text: string): void {
+    this.padToast.textContent = text;
+    this.padToast.classList.add('on');
+    if (this.padToastTimer) clearTimeout(this.padToastTimer);
+    this.padToastTimer = setTimeout(() => this.padToast.classList.remove('on'), 3500);
   }
 
   private hideMenu(): void {
@@ -176,11 +211,18 @@ export class App {
   // =====================================================================================
 
   private couchSetup(p1: RatId = 'sourdough'): void {
-    const pads = connectedGamepads().length;
-    const devs = pads >= 2 ? ['Gamepad 1', 'Gamepad 2'] : pads === 1 ? ['Keyboard + mouse', 'Gamepad 1'] : ['Keyboard — left side', 'Keyboard — right side'];
+    const list = gamepadList();
+    const pads = list.length;
+    const names = list.map(padName);
+    const devs = pads >= 2 ? [`🎮 ${names[0]}`, `🎮 ${names[1]}`] : pads === 1 ? ['Keyboard + mouse', `🎮 ${names[0]}`] : ['Keyboard — left side', 'Keyboard — right side'];
+    const keepCp = this.menu.querySelector<HTMLSelectElement>('#cp')?.value;
     this.show(`
       <h2>Couch Co-op</h2>
-      <p class="sub">Split-screen on one computer. ${pads ? `${pads} gamepad${pads > 1 ? 's' : ''} detected.` : 'No gamepads detected — press a button on one to use it.'}</p>
+      <p class="sub">Split-screen on one computer. ${
+        pads
+          ? `${pads} controller${pads > 1 ? 's' : ''} detected${pads === 1 ? ': connect another to give both players one' : ''}.`
+          : 'No controllers detected. Connect one and <b>press any button on it</b> (browsers only see a controller after that).'
+      }</p>
       <div class="couch-grid">
         <div class="couch-p"><div class="pl">PLAYER 1 · ${devs[0]}</div>${RAT_CARD(p1, true)}</div>
         <button class="swap-btn" id="swap">⇄</button>
@@ -196,6 +238,8 @@ export class App {
       }
       <label class="row">Start from <select id="cp">${this.cpOptions(this.nest!.furthest)}</select></label>
       <div class="btns row-btns"><button id="back">Back</button><button class="primary" id="go">Start</button></div>`);
+    if (keepCp) this.menu.querySelector<HTMLSelectElement>('#cp')!.value = keepCp;
+    this.rerenderOnPads = () => this.couchSetup(p1);
     this.on('#swap', () => this.couchSetup(otherRat(p1)));
     this.on('#back', () => this.title());
     this.on('#go', () => {
@@ -396,7 +440,9 @@ export class App {
             <tr><td>Interact</td><td>F <span class="dim">(Ⓧ)</span> levers, pick up partner, echo station</td></tr>
             <tr><td>Gadget</td><td>LMB / RMB <span class="dim">(RT / LT)</span></td></tr>
             <tr><td>Sense view</td><td>V <span class="dim">(RB)</span> sniff trails / see signals</td></tr>
+            <tr><td>Ground pound</td><td>C <span class="dim">(Ⓑ)</span> Sourdough only</td></tr>
             <tr><td>Menu</td><td>Esc <span class="dim">(Start)</span></td></tr>
+            <tr><td>Menus on a controller</td><td><span class="dim">D-pad / stick to move · Ⓐ select · Ⓑ back</span></td></tr>
           </table>
         </div>
         <div class="panel">
@@ -490,7 +536,13 @@ export class App {
     this.game.setPaused(false);
     if (this.game.cfg.mode !== 'split') {
       const canvas = this.stage.querySelector('canvas');
-      void canvas?.requestPointerLock?.();
+      // Refused when resuming from a controller (not a mouse/keyboard gesture): that's fine.
+      try {
+        const req = canvas?.requestPointerLock?.() as unknown as Promise<void> | undefined;
+        req?.catch?.(() => {});
+      } catch {
+        /* no pointer lock here */
+      }
     }
   }
 
