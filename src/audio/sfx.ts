@@ -29,7 +29,9 @@ export type SfxName =
   | 'boost'
   | 'splash'
   | 'countdown'
-  | 'go';
+  | 'go'
+  | 'whoosh'
+  | 'tick';
 
 class Sfx {
   ctx: AudioContext | null = null;
@@ -132,6 +134,12 @@ class Sfx {
         break;
       case 'hackOk':
         [660, 880, 1320].forEach((f, i) => this.tone('square', f, f, 0.09, 0.08 * v, i * 0.07));
+        break;
+      case 'whoosh':
+        this.noise(0.7, 0.22 * v, 'bandpass', 500, 0.8, 0, 2400);
+        break;
+      case 'tick':
+        this.tone('square', 1400, 1400, 0.04, 0.06 * v);
         break;
       case 'hackFail':
         this.tone('sawtooth', 180, 90, 0.3, 0.12 * v);

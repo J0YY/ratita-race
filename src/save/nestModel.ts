@@ -55,6 +55,22 @@ export interface Nest {
   segments: Record<string, NestSegment>;
   settings: { waitForMe: number };
   completions: NestCompletion[];
+  /** Level layout the checkpoint numbers refer to (missing = 1). */
+  layout?: number;
+}
+
+/**
+ * Layout 2 added the Back Bar, Ice Machine and Air Handler checkpoints before BREWNO, so the
+ * boss moved from checkpoint 5 to 8. Checkpoint 5 is still the same spot (the top of the toast
+ * stairs), so progress carries over; only the old boss-fight recording no longer fits.
+ */
+export const LAYOUT = 2;
+
+export function upgradeNest(n: Nest): Nest {
+  if ((n.layout ?? 1) >= LAYOUT) return n;
+  const segments = { ...n.segments };
+  delete segments['5'];
+  return { ...n, layout: LAYOUT, segments };
 }
 
 export const NEST_CODE_RE = /^[A-Z0-9]{4,8}$/;
@@ -62,12 +78,15 @@ export const MAX_NEST_BYTES = 6 * 1024 * 1024;
 
 export function newNest(code: string, chapter = 'microkitchen'): Nest {
   const now = Date.now();
-  return { v: 1, code, created: now, updated: now, chapter, members: {}, furthest: 0, cleared: {}, segments: {}, settings: { waitForMe: 0 }, completions: [] };
+  return { v: 1, code, created: now, updated: now, chapter, members: {}, furthest: 0, cleared: {}, segments: {}, settings: { waitForMe: 0 }, completions: [], layout: LAYOUT };
 }
 
 /** Merge two versions of a nest without losing anyone's progress. */
-export function mergeNest(a: Nest, b: Nest): Nest {
+export function mergeNest(a0: Nest, b0: Nest): Nest {
+  const a = upgradeNest(a0);
+  const b = upgradeNest(b0);
   const out: Nest = {
+    layout: LAYOUT,
     v: 1,
     code: a.code,
     created: Math.min(a.created, b.created),

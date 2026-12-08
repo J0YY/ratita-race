@@ -42,6 +42,26 @@ export class CameraRig {
     this.shakeAmt = Math.max(this.shakeAmt, amount);
   }
 
+  /** Temporarily look at something else: what a hack just opened, or a machine you're steering. */
+  private view: { p: THREE.Vector3; t: number; dist: number; yaw?: number; pitch?: number } | null = null;
+
+  /** Look at `p` for `seconds` (call every frame with a short time to hold the view). */
+  peek(p: V3, seconds: number, opts: { dist?: number; yaw?: number; pitch?: number } = {}): void {
+    const fresh = !this.view;
+    this.view = { p: new THREE.Vector3(p.x, p.y, p.z), t: seconds, dist: opts.dist ?? 9, yaw: opts.yaw, pitch: opts.pitch };
+    if (fresh) this.refocus();
+  }
+
+  endPeek(): void {
+    if (!this.view) return;
+    this.view = null;
+    this.refocus();
+  }
+
+  get peeking(): boolean {
+    return !!this.view;
+  }
+
   /** Begin a smooth transition to a new focus (rat swap). */
   refocus(): void {
     this.blendFrom.copy(this.target);
@@ -64,7 +84,18 @@ export class CameraRig {
     // Auto-follow behind the rat for players without a mouse
     if (!look.mouse && look.moving && this.idleLook > 0.8) this.yaw = lerpAngle(this.yaw, ratYaw, damp(1.2, dt));
 
-    const f = new THREE.Vector3(focus.x, focus.y + 0.9, focus.z);
+    let f = new THREE.Vector3(focus.x, focus.y + 0.9, focus.z);
+    let distance = this.distance;
+    if (this.view) {
+      this.view.t -= dt;
+      if (this.view.t <= 0) this.endPeek();
+      else {
+        f = this.view.p.clone();
+        distance = this.view.dist;
+        if (this.view.yaw !== undefined && !manual) this.yaw = lerpAngle(this.yaw, this.view.yaw, damp(3, dt));
+        if (this.view.pitch !== undefined && !manual) this.pitch += (this.view.pitch - this.pitch) * damp(3, dt);
+      }
+    }
     if (!this.initialized) {
       this.target.copy(f);
       this.initialized = true;
@@ -83,11 +114,11 @@ export class CameraRig {
     const cp = Math.cos(this.pitch);
     const dir = new THREE.Vector3(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
     // Collide the boom with level geometry
-    let want = this.distance;
+    let want = distance;
     const hit = physics.raycast(
       { x: this.target.x, y: this.target.y, z: this.target.z },
       { x: dir.x, y: dir.y, z: dir.z },
-      this.distance + 0.3,
+      distance + 0.3,
       (c) => (c.kind === 'static' || c.kind === 'platform') && !c.oneWay,
     );
     if (hit) want = Math.max(0.6, hit.dist - 0.3);

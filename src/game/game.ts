@@ -28,6 +28,7 @@ import { Builder } from '../world/builder';
 import { Entity, type GameAPI, type Interaction, type Speaker } from '../world/entity';
 import { Badge, Checkpoint, EchoStation, Flame, Hazard, Pedestal } from '../world/entities';
 import { BubbleSystem } from '../world/bubbles';
+import { AirTube, Crane, Crate } from '../world/mechanics';
 import { Brewno } from '../world/boss';
 import { buildMicrokitchen, type LevelInfo } from '../levels/microkitchen';
 import { Hud, type ViewportHud } from '../ui/hud';
@@ -75,6 +76,11 @@ interface Viewport {
   hackIdx: number;
   hackTarget: string;
   hackShake: number;
+  /** What the hack in progress should show / hand over when it succeeds. */
+  hackPeek: [number, number, number] | null;
+  hackDrive: string | null;
+  /** Steering a hacked machine. */
+  driving: { id: string; x: number; y: number } | null;
   partnerHold: number;
   lookX: number;
   lookY: number;
@@ -223,6 +229,9 @@ export class Game implements GameAPI {
         hackIdx: 0,
         hackTarget: '',
         hackShake: 0,
+        hackPeek: null,
+        hackDrive: null,
+        driving: null,
         partnerHold: 0,
         lookX: 0,
         lookY: 0,
@@ -359,6 +368,15 @@ export class Game implements GameAPI {
   isHumanRat(id: RatId): boolean {
     const k = this.control[id].kind;
     return k === 'local' || k === 'remote';
+  }
+
+  isParked(id: RatId): boolean {
+    return this.control[id].kind === 'parked';
+  }
+
+  isFollowing(id: RatId): boolean {
+    const c = this.control[id];
+    return c.kind === 'parked' && c.mode === 'follow';
   }
 
   chapterComplete(): void {
@@ -534,8 +552,18 @@ export class Game implements GameAPI {
       const carrier = rat.carriedBy ? this.rats[rat.carriedBy] : null;
       if (carrier && carrier.knocked > 0) rat.carriedBy = null;
       const wasGrounded = rat.grounded;
+      if (rat.tube) {
+        this.rideTube(rat, dt);
+        continue;
+      }
+      if (rat.grab && this.holdCrate(rat)) {
+        this.afterStep(rat, wasGrounded);
+        continue;
+      }
+      rat.wind = this.windFor(rat);
       rat.step(dt, intent, this.physics, rat.carriedBy ? carrier : null);
       this.afterStep(rat, wasGrounded);
+      this.enterTubes(rat);
     }
 
     // 5) Gadget streams (visual everywhere; effects on the host)
@@ -629,6 +657,53 @@ export class Game implements GameAPI {
   /** Everything a controlled rat can *do*: chew, hack, levers, carry, gadgets. */
   private abilities(vp: Viewport, rat: Rat, ds: DeviceState, intent: RatIntent, dt: number): void {
     const knocked = rat.knocked > 0;
+    // ---- Steering a hacked machine ----
+    if (vp.driving) {
+      intent.moveX = intent.moveZ = 0;
+      intent.jump = intent.pound = false;
+      const crane = this.byId.get(vp.driving.id) as Crane | undefined;
+      if (!crane || knocked || ds.b.interact.pressed || ds.b.ability.pressed || ds.b.jump.pressed) {
+        this.stopDriving(vp, rat);
+        vp.hud.setPrompt(null);
+        return; // the same press shouldn't re-take the controls
+      } else {
+        const q = (n: number) => Math.round(clamp(n, -1, 1) * 4) / 4;
+        const x = q(ds.mx);
+        const y = q(ds.my);
+        if (x !== vp.driving.x || y !== vp.driving.y) {
+          vp.driving.x = x;
+          vp.driving.y = y;
+          this.dispatch({ k: 'drive', rat: rat.id, target: vp.driving.id, x, y });
+        }
+        const c = crane.center();
+        vp.rig.peek(v3(c.x, c.y + 1, c.z), 0.3, crane.cam);
+        vp.hud.setHack(null);
+        vp.hud.setPrompt(vp.device.label('interact'), 'Let go of the controls · move to steer', 0);
+        return;
+      }
+    }
+    // ---- Holding a crate ----
+    if (rat.grab && this.control[rat.id].kind === 'local') {
+      const crate = this.byId.get(rat.grab.id) as Crate | undefined;
+      if (!crate || knocked || ds.b.interact.pressed || ds.b.jump.pressed) {
+        this.letGo(rat, ds.b.jump.pressed && !knocked);
+        vp.hud.setPrompt(null);
+        return; // this press was the let-go; don't let it grab again
+      } else {
+        const along = crate.axis === 'x' ? intent.moveX : intent.moveZ;
+        const dir = Math.abs(along) > 0.35 ? Math.sign(along) : 0;
+        if (dir !== rat.grab.dir) {
+          rat.grab.dir = dir;
+          this.dispatch({ k: 'push', rat: rat.id, target: crate.id, dir, on: 1 });
+        }
+        const alone = crate.heavy && crate.holders < 2 && dir !== 0;
+        vp.hud.setPrompt(vp.device.label('interact'), alone ? 'Too heavy alone — push together!' : 'Let go · move to push / pull', 0);
+        vp.hud.setHack(null);
+        rat.firing = rat.spraying = false;
+        rat.charge = 0;
+        return;
+      }
+    }
     // ---- Hacking minigame ----
     if (vp.hackSeq) {
       intent.moveX = intent.moveZ = 0;
@@ -646,6 +721,9 @@ export class Game implements GameAPI {
             this.dispatch({ k: 'hack', rat: rat.id, target: vp.hackTarget });
             vp.hackSeq = null;
             rat.hacking = null;
+            // Show what the hack did (or hand over the machine it unlocked).
+            if (vp.hackDrive) this.startDriving(vp, rat, vp.hackDrive);
+            else if (vp.hackPeek) vp.rig.peek(v3(...vp.hackPeek), 2.6, { dist: 11 });
           }
         } else {
           vp.hackIdx = 0;
@@ -707,8 +785,12 @@ export class Game implements GameAPI {
         vp.hackSeq = randomSeq(ab.hackLength ?? 4);
         vp.hackIdx = 0;
         vp.hackTarget = ab.target;
+        vp.hackPeek = ab.peek ?? null;
+        vp.hackDrive = ab.drive ?? null;
         rat.hacking = ab.target;
         this.sound('hackKey');
+      } else if (ab.kind === 'drive' && ab.drive) {
+        this.startDriving(vp, rat, ab.drive);
       } else if (ab.kind === 'boost') {
         this.dispatch({ k: 'boost', rat: rat.id, target: ab.target as RatId });
         this.sound('boost', rat.pos);
@@ -720,11 +802,15 @@ export class Game implements GameAPI {
     if (ds.b.interact.pressed && it) {
       if (it.kind === 'station') this.toggleEchoRecording(vp, rat);
       else if (it.kind === 'grab') this.dispatch({ k: 'grab', rat: rat.id, target: it.target as RatId });
+      else if (it.kind === 'push') this.grabCrate(rat, it.target);
       else if (it.kind === 'throw') {
         const d = rat.aimDir();
         this.dispatch({ k: 'throw', rat: rat.id, target: it.target as RatId, dir: [d.x, 0, d.z] });
         this.sound('boost', rat.pos);
-      } else this.dispatch({ k: 'interact', rat: rat.id, target: it.target });
+      } else {
+        this.dispatch({ k: 'interact', rat: rat.id, target: it.target });
+        if (it.peek) vp.rig.peek(v3(...it.peek), 2.4, { dist: 11 });
+      }
     }
 
     // ---- Prompt ----
@@ -764,6 +850,105 @@ export class Game implements GameAPI {
       }
       rat.spraying = ds.b.gadget2.down;
     }
+  }
+
+  // ----- Machines, crates, tubes, air -----
+
+  private startDriving(vp: Viewport, rat: Rat, id: string): void {
+    if (!(this.byId.get(id) instanceof Crane)) return;
+    vp.driving = { id, x: 0, y: 0 };
+    rat.hacking = id;
+    this.sound('hackOk');
+  }
+
+  private stopDriving(vp: Viewport, rat: Rat): void {
+    if (!vp.driving) return;
+    this.dispatch({ k: 'drive', rat: rat.id, target: vp.driving.id, x: 0, y: 0 });
+    vp.driving = null;
+    rat.hacking = null;
+    vp.rig.endPeek();
+  }
+
+  private grabCrate(rat: Rat, id: string): void {
+    const crate = this.byId.get(id) as Crate | undefined;
+    if (!crate) return;
+    const side = crate.faceFor(rat);
+    if (!side) return;
+    rat.grab = { id, side, lat: crate.lateralOf(rat), dir: 0 };
+    rat.vel = v3();
+    this.sound('pickup', rat.pos, 0.5);
+    this.dispatch({ k: 'push', rat: rat.id, target: id, dir: 0, on: 1 });
+  }
+
+  private letGo(rat: Rat, hop = false): void {
+    if (!rat.grab) return;
+    const id = rat.grab.id;
+    rat.grab = null;
+    if (this.isLocalRat(rat.id) && this.control[rat.id].kind !== 'echo') this.dispatch({ k: 'push', rat: rat.id, target: id, dir: 0, on: 0 });
+    if (hop) {
+      rat.vel.y = rat.stats.jumpVel * 0.7;
+      rat.grounded = false;
+    }
+  }
+
+  /** Keep a crate-holding rat at its handle. Returns false if it should go back to normal physics. */
+  private holdCrate(rat: Rat): boolean {
+    const crate = rat.grab ? (this.byId.get(rat.grab.id) as Crate | undefined) : undefined;
+    if (!rat.grab || !crate || rat.knocked > 0) {
+      rat.grab = null;
+      return false;
+    }
+    rat.jumpedThisTick = rat.landedThisTick = rat.poundLanded = false;
+    const p = crate.handlePos(rat, rat.grab.side, rat.grab.lat);
+    rat.body.pos = p;
+    rat.vel = crate.velocity();
+    rat.airPush = v3();
+    rat.grounded = true;
+    rat.ground = null;
+    const face = crate.axis === 'x' ? Math.atan2(-rat.grab.side, 0) : Math.atan2(0, -rat.grab.side);
+    rat.yaw = face;
+    rat.syncCollider();
+    return true;
+  }
+
+  private windFor(rat: Rat): V3 {
+    const w = v3();
+    for (const e of this.entities) {
+      const a = e.windAt(rat);
+      if (!a) continue;
+      w.x += a.x;
+      w.z += a.z;
+      w.y = Math.max(w.y, a.y);
+    }
+    return w;
+  }
+
+  private enterTubes(rat: Rat): void {
+    if (rat.tube || rat.knocked > 0 || rat.carriedBy) return;
+    for (const e of this.entities) {
+      if (e instanceof AirTube && e.canEnter(rat)) {
+        rat.tube = { id: e.id, s: 0 };
+        rat.grab = null;
+        rat.pounding = rat.gliding = false;
+        this.sound('whoosh', rat.pos);
+        this.particles.burst('dust', rat.center(), 10);
+        return;
+      }
+    }
+  }
+
+  private rideTube(rat: Rat, dt: number): void {
+    const tube = rat.tube ? (this.byId.get(rat.tube.id) as AirTube | undefined) : undefined;
+    if (!tube) {
+      rat.tube = null;
+      return;
+    }
+    if (Math.random() < 0.35) this.particles.burst('sparkle', rat.center(), 1, 0.5);
+    if (tube.ride(rat, dt)) {
+      this.sound('boost', rat.pos);
+      this.particles.burst('dust', rat.center(), 12);
+    }
+    rat.syncCollider(false);
   }
 
   private partnerInteractions(rat: Rat): Interaction[] {
@@ -899,6 +1084,7 @@ export class Game implements GameAPI {
     fr.chewing = null;
     fr.hacking = null;
     vp.hackSeq = null;
+    this.stopDriving(vp, fr);
     vp.camByRat[from] = { yaw: vp.rig.yaw, pitch: vp.rig.pitch };
     this.control[from] = { kind: 'parked', mode: 'stay' };
     this.control[to] = { kind: 'local', vp: this.vps.indexOf(vp) };
@@ -978,6 +1164,8 @@ export class Game implements GameAPI {
     rat.chewing = null;
     rat.hacking = null;
     rat.carriedBy = null;
+    rat.tube = null;
+    this.letGo(rat);
     this.particles.burst('stars', rat.center(), 14);
     this.sound('knock', rat.pos);
     const c = this.control[rat.id];
@@ -985,6 +1173,7 @@ export class Game implements GameAPI {
       this.toast(`${RAT_NAMES[rat.id]}: ${why}`, 2);
       const vp = this.vps[c.vp];
       vp.hackSeq = null;
+      this.stopDriving(vp, rat);
     }
   }
 
@@ -1418,6 +1607,13 @@ export class Game implements GameAPI {
   splitSwap(): void {
     if (this.vps.length !== 2) return;
     const [a, b] = this.vps;
+    for (const vp of this.vps) {
+      const r = this.rats[vp.rat];
+      vp.hackSeq = null;
+      r.hacking = null;
+      this.stopDriving(vp, r);
+      this.letGo(r);
+    }
     [a.rat, b.rat] = [b.rat, a.rat];
     this.control[a.rat] = { kind: 'local', vp: 0 };
     this.control[b.rat] = { kind: 'local', vp: 1 };
@@ -1436,6 +1632,8 @@ export class Game implements GameAPI {
     r.chewing = null;
     r.hacking = null;
     vp.hackSeq = null;
+    this.stopDriving(vp, r);
+    this.letGo(r);
     this.control[mine] = { kind: 'remote', buf: [], offset: null };
     this.rats[mine].control = 'remote';
     this.control[theirs] = { kind: 'local', vp: 0 };
@@ -1539,6 +1737,9 @@ export class Game implements GameAPI {
         break;
       case 'say':
         this.hud.say('sign', e.s ?? '', 3);
+        break;
+      case 'toast':
+        this.toast(e.s ?? '', e.n ?? 3);
         break;
       case 'shake':
         for (const vp of this.vps) vp.rig.shake(e.n ?? 0.4);

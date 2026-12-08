@@ -11,7 +11,7 @@ export type Speaker = RatId | 'optima' | 'brewno' | 'sign';
 export interface Interaction {
   /** Which button triggers it. */
   action: 'ability' | 'interact';
-  kind: 'chew' | 'hack' | 'interact' | 'station' | 'boost' | 'grab' | 'throw' | 'minigame';
+  kind: 'chew' | 'hack' | 'interact' | 'station' | 'boost' | 'grab' | 'throw' | 'minigame' | 'push' | 'drive';
   label: string;
   target: string;
   /** Hold duration (seconds) for chew. */
@@ -20,6 +20,10 @@ export interface Interaction {
   hackLength?: number;
   /** Squared-ish distance used to pick the nearest interaction. */
   dist: number;
+  /** After it works, swing the camera here for a moment so you can see what changed. */
+  peek?: [number, number, number];
+  /** For 'drive': the machine Boba takes control of once hacked. */
+  drive?: string;
 }
 
 /** The part of the game that entities are allowed to use. */
@@ -43,6 +47,10 @@ export interface GameAPI {
   isLocalRat(id: RatId): boolean;
   /** Rats that a human (local or remote) is actively driving. */
   isHumanRat(id: RatId): boolean;
+  /** A solo player's parked partner who is set to follow (they lend a paw with heavy things). */
+  isFollowing?(id: RatId): boolean;
+  /** A solo player's parked partner (either mode). */
+  isParked?(id: RatId): boolean;
   /** Chapter-complete hook (host). */
   chapterComplete(): void;
   /** Scent/signal layer numbers for sense-only objects. */
@@ -99,6 +107,11 @@ export abstract class Entity {
   /** Is this a bad place to drop a rat, even if it's harmless right now? (used by teleports/respawns) */
   unsafe(rat: Rat, g: GameAPI): boolean {
     return this.hurts(rat, g);
+  }
+
+  /** Air pushing on this rat (target velocity, m/s), or null. Runs on the rat owner's machine. */
+  windAt(_rat: Rat): V3 | null {
+    return null;
   }
 
   /** Gadget hit volume (min/max) or null. */

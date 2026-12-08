@@ -11,7 +11,17 @@ import { fmtTime } from '../core/util';
 
 // The app shell: menus, lobby, pause and results screens around a running Game.
 
-const CHECKPOINTS = ['Microkitchen Counter', 'Snack Locker', 'Cold Brew Station', 'The Stove', 'Toaster Alley', "BREWNO's Bar"];
+const CHECKPOINTS = [
+  'Microkitchen Counter',
+  'Snack Locker',
+  'Cold Brew Station',
+  'The Stove',
+  'Toaster Alley',
+  'The Back Bar',
+  'Ice Machine',
+  'The Air Handler',
+  "BREWNO's Bar",
+];
 
 interface Settings {
   volume: number;
@@ -437,7 +447,9 @@ export class App {
             <tr><td>Move / look</td><td>WASD · mouse <span class="dim">(stick / right stick)</span></td></tr>
             <tr><td>Jump</td><td>Space <span class="dim">(Ⓐ)</span></td></tr>
             <tr><td>Ability</td><td>E <span class="dim">(Ⓨ)</span> chew / hack / boost</td></tr>
-            <tr><td>Interact</td><td>F <span class="dim">(Ⓧ)</span> levers, pick up partner, echo station</td></tr>
+            <tr><td>Interact</td><td>F <span class="dim">(Ⓧ)</span> levers, buttons, pick up partner, echo station</td></tr>
+            <tr><td>Crates &amp; plugs</td><td>F to grab, move to push or pull, F / jump to let go. <b>Heavy</b> ones need both rats heaving the same way.</td></tr>
+            <tr><td>Fans &amp; vents</td><td>Updrafts lift you (Boba: hold jump to float higher) · side fans shove · ride ceiling-fan blades · step into mail tubes</td></tr>
             <tr><td>Gadget</td><td>LMB / RMB <span class="dim">(RT / LT)</span></td></tr>
             <tr><td>Sense view</td><td>V <span class="dim">(RB)</span> sniff trails / see signals</td></tr>
             <tr><td>Ground pound</td><td>C <span class="dim">(Ⓑ)</span> Sourdough only</td></tr>
@@ -456,7 +468,7 @@ export class App {
           <h3>Sourdough 🌶️</h3>
           <p>Strong single jump · <b>C</b> ground pound · <b>E</b> chew cardboard / boost Boba off your head · <b>F</b> pick up & throw Boba.<br>Sriracha: hold <b>LMB</b> to melt butter, wax, valves, and to <b>heat Boba's bubbles</b> so they rise. <b>RMB</b> in mid-air: rocket hop.</p>
           <h3>Boba 🫧</h3>
-          <p>Double jump · hold Space to <b>glide</b> · fits through vents · <b>E</b> hack panels (type the arrows).<br>Fizz Can: hold and release <b>LMB</b> to blow a <b>bubble</b> you can stand on. <b>RMB</b> sprays to put out flames.</p>
+          <p>Double jump · hold Space to <b>glide</b> · fits through vents · <b>E</b> hack panels (type the arrows). Some hacks hand her a machine to <b>steer</b> while Sourdough rides it.<br>Fizz Can: hold and release <b>LMB</b> to blow a <b>bubble</b> you can stand on. <b>RMB</b> sprays to put out flames.</p>
         </div>
       </div>
       <div class="btns row-btns"><button id="back">Back</button></div>`);

@@ -22,6 +22,8 @@ export class Collider {
   oneWay = false;
   /** Displacement applied this tick (moving platforms carry their riders by this much). */
   delta: V3 = v3();
+  /** For spinning platforms: how far a rider standing at `p` is carried this tick (overrides `delta`). */
+  carryAt?: (p: V3) => V3;
   /** Surface tag: e.g. 'butter', 'ice', 'hot'. */
   tag?: string;
   /** Entity that owns this collider, if any. */

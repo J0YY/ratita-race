@@ -61,6 +61,8 @@ export const RatFlag = {
   Charging: 1 << 9, // shaking the fizz can
   Running: 1 << 10,
   HasGadget: 1 << 11,
+  InTube: 1 << 12,
+  Grabbing: 1 << 13,
 } as const;
 
 /**
@@ -85,6 +87,10 @@ export type GameEvent =
   | { k: 'pound'; rat: RatId; p: Vec3T }
   | { k: 'checkpoint'; rat: RatId; id: string }
   | { k: 'pickup'; rat: RatId; target: string }
+  /** Push (+1) / pull (-1) / hold (0) a grabbed crate along its track; `on: 0` lets go. */
+  | { k: 'push'; rat: RatId; target: string; dir: number; on: number }
+  /** Boba steering a hacked machine (stick x/y, quantized). */
+  | { k: 'drive'; rat: RatId; target: string; x: number; y: number }
   // rat-targeted (routed to the owner of `target`)
   | { k: 'boost'; rat: RatId; target: RatId }
   | { k: 'grab'; rat: RatId; target: RatId }

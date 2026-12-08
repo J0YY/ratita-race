@@ -1,6 +1,6 @@
 import { randomCode } from '../core/util';
 import type { RatId } from '../core/types';
-import { isNest, MAX_NEST_BYTES, mergeNest, newNest, NEST_CODE_RE, type Nest } from './nestModel';
+import { isNest, MAX_NEST_BYTES, mergeNest, newNest, NEST_CODE_RE, upgradeNest, type Nest } from './nestModel';
 import { backend, supabase } from '../net/backend';
 
 // Client-side Nest storage: the server (our Node server or Supabase) is the shared source of
@@ -162,7 +162,7 @@ export class NestStore {
       this.lastError = String(e);
     }
     let n = remote && local ? mergeNest(remote, local) : (remote ?? local ?? newNest(code));
-    n = { ...n, code };
+    n = { ...upgradeNest(n), code };
     writeLocal(n);
     return n;
   }

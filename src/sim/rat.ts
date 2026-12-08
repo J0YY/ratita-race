@@ -11,15 +11,17 @@ export interface RatStats {
   airJumpVel: number;
   canGlide: boolean;
   canPound: boolean;
+  /** How strongly updrafts lift this rat (lighter rats fly higher). */
+  lift: number;
   hx: number;
   h: number;
 }
 
 export const RAT_STATS: Record<RatId, RatStats> = {
   // Heavier: higher single jump, ground pound, can't fit in vents.
-  sourdough: { speed: 6.2, accelGround: 55, accelAir: 24, jumpVel: 10.4, airJumps: 0, airJumpVel: 0, canGlide: false, canPound: true, hx: 0.36, h: 0.78 },
+  sourdough: { speed: 6.2, accelGround: 55, accelAir: 24, jumpVel: 10.4, airJumps: 0, airJumpVel: 0, canGlide: false, canPound: true, lift: 0.8, hx: 0.36, h: 0.78 },
   // Lighter: double jump + glide, squeezes through 0.6-high gaps.
-  boba: { speed: 6.8, accelGround: 60, accelAir: 30, jumpVel: 9.2, airJumps: 1, airJumpVel: 8.6, canGlide: true, canPound: false, hx: 0.28, h: 0.52 },
+  boba: { speed: 6.8, accelGround: 60, accelAir: 30, jumpVel: 9.2, airJumps: 1, airJumpVel: 8.6, canGlide: true, canPound: false, lift: 1, hx: 0.28, h: 0.52 },
 };
 
 export const GRAVITY = 27;
@@ -71,6 +73,15 @@ export class Rat {
   /** Remaining sriracha air-boosts this airtime. */
   airBoosts = 1;
   sense = false;
+
+  /** Air from fans and vents this tick (target velocity, m/s). Set by the game before step(). */
+  wind: V3 = v3();
+  /** Sideways speed the air is adding; it fades once out of the wind. */
+  airPush: V3 = v3();
+  /** Riding a pneumatic tube: entity id and distance travelled. */
+  tube: { id: string; s: number } | null = null;
+  /** Holding a crate: entity id, which face (-1/+1 along its track), sideways offset, current push dir. */
+  grab: { id: string; side: number; lat: number; dir: number } | null = null;
 
   /** Rat that is carrying this one (Sourdough carries Boba). */
   carriedBy: RatId | null = null;
@@ -140,6 +151,9 @@ export class Rat {
     this.pounding = false;
     this.gliding = false;
     this.carriedBy = null;
+    this.airPush = v3();
+    this.tube = null;
+    this.grab = null;
     this.syncCollider(false);
   }
 
@@ -186,7 +200,7 @@ export class Rat {
 
     // Carry by moving ground
     if (this.grounded && this.ground) {
-      const d = this.ground.delta;
+      const d = this.ground.carryAt ? this.ground.carryAt(this.pos) : this.ground.delta;
       if (d.x || d.y || d.z) moveBody(world, this.body, d.x, d.y, d.z, { ignore: this.ignoreFilter });
     }
 
@@ -234,8 +248,9 @@ export class Rat {
         this.jumpedThisTick = true;
       }
     }
+    const updraft = this.wind.y > 0 ? this.wind.y * s.lift * (s.canGlide && intent.jumpHeld ? 1.25 : 1) : 0;
     // Variable jump height
-    if (!intent.jumpHeld && this.vel.y > 2 && !this.jumpCut && !this.grounded) {
+    if (!intent.jumpHeld && this.vel.y > 2 && !this.jumpCut && !this.grounded && !updraft) {
       this.vel.y *= 0.55;
       this.jumpCut = true;
     }
@@ -258,18 +273,26 @@ export class Rat {
       this.vel.z = 0;
     } else {
       this.vel.y -= GRAVITY * dt;
+      // Updrafts: accelerate up towards the air's speed (beats gravity, so you float up and hover at the top).
+      if (updraft && this.vel.y < updraft) this.vel.y = Math.min(updraft, this.vel.y + (GRAVITY + 34) * dt);
       const cap = this.gliding ? GLIDE_FALL : MAX_FALL;
       if (this.vel.y < -cap) this.vel.y = this.gliding ? approach(this.vel.y, -cap, 60 * dt) : -cap;
     }
 
+    // Sideways air: its own velocity on top of walking, so a headwind really holds you back.
+    const pushAcc = (this.wind.x || this.wind.z ? 26 : this.grounded ? 40 : 10) * dt;
+    this.airPush.x = approach(this.airPush.x, this.wind.x, pushAcc);
+    this.airPush.z = approach(this.airPush.z, this.wind.z, pushAcc);
+    if (this.pounding) this.airPush.x = this.airPush.z = 0;
+
     const wasGrounded = this.grounded;
-    const r = moveBody(world, this.body, this.vel.x * dt, this.vel.y * dt, this.vel.z * dt, {
+    const r = moveBody(world, this.body, (this.vel.x + this.airPush.x) * dt, this.vel.y * dt, (this.vel.z + this.airPush.z) * dt, {
       ignore: this.ignoreFilter,
       stepHeight: 0.34,
       wasGrounded,
     });
-    if (r.hitX) this.vel.x = 0;
-    if (r.hitZ) this.vel.z = 0;
+    if (r.hitX) this.vel.x = this.airPush.x = 0;
+    if (r.hitZ) this.vel.z = this.airPush.z = 0;
     if (r.hitCeiling && this.vel.y > 0) this.vel.y = 0;
     this.grounded = r.grounded;
     this.ground = r.ground;
@@ -303,6 +326,8 @@ export class Rat {
     if (this.charge > 0) f |= RatFlag.Charging;
     if (Math.hypot(this.vel.x, this.vel.z) > 0.5) f |= RatFlag.Running;
     if (this.hasGadget) f |= RatFlag.HasGadget;
+    if (this.tube) f |= RatFlag.InTube;
+    if (this.grab) f |= RatFlag.Grabbing;
     return f;
   }
 

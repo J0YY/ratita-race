@@ -226,10 +226,11 @@ export class Lever extends Entity {
     readonly at: Tuple3,
     readonly targets: string[],
     readonly mode: 'latch' | 'toggle' | 'momentary' = 'latch',
-    opts: { yaw?: number; label?: string; color?: number } = {},
+    opts: { yaw?: number; label?: string; color?: number; peek?: Tuple3 } = {},
   ) {
     super(id);
     this.label = opts.label ?? 'Pull lever';
+    this.peekAt = opts.peek;
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.3, 0.5), toon(0x5b6270));
     base.position.y = 0.15;
     const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 8), toon(0xb8bec8));
@@ -248,8 +249,9 @@ export class Lever extends Entity {
     if (this.mode === 'latch' && this.on) return null;
     const d = near(rat, v3(...this.at), 1.4);
     if (d === null) return null;
-    return { action: 'interact', kind: 'interact', label: this.label, target: this.id, dist: d };
+    return { action: 'interact', kind: 'interact', label: this.label, target: this.id, dist: d, peek: this.peekAt };
   }
+  private peekAt?: Tuple3;
 
   onEvent(ev: GameEvent, g: GameAPI): void {
     if (ev.k !== 'interact') return;
@@ -326,6 +328,8 @@ export class PressurePlate extends Entity {
       if (r.knocked > 0) continue;
       if (ratOverlapsBox(r, this.min, this.max)) p = true;
     }
+    // Heavy things (crates) hold plates down too.
+    if (!p && g.physics.query({ minX: this.min.x, minY: this.min.y, minZ: this.min.z, maxX: this.max.x, maxY: this.max.y, maxZ: this.max.z }, (c) => c.tag === 'heavy').length) p = true;
     if (p !== this.pressed) {
       this.pressed = p;
       g.fx({ fx: 'sound', s: 'lever', p: this.at });
@@ -363,9 +367,25 @@ export class HackPanel extends Entity {
     id: string,
     readonly at: Tuple3,
     readonly targets: string[],
-    opts: { yaw?: number; reusable?: boolean; length?: number; enabled?: boolean } = {},
+    opts: {
+      yaw?: number;
+      reusable?: boolean;
+      length?: number;
+      enabled?: boolean;
+      /** Where the camera swings to show what the hack did. */
+      peek?: Tuple3;
+      /** Told to both players when it works. */
+      message?: string;
+      /** Hacking this panel hands Boba the controls of this machine. */
+      drive?: string;
+      driveLabel?: string;
+    } = {},
   ) {
     super(id);
+    this.peek = opts.peek;
+    this.message = opts.message;
+    this.drive = opts.drive;
+    this.driveLabel = opts.driveLabel ?? 'Take the controls';
     this.reusable = opts.reusable ?? false;
     this.length = opts.length ?? 4;
     this.enabled = opts.enabled ?? true;
@@ -383,12 +403,22 @@ export class HackPanel extends Entity {
   }
   readonly reusable: boolean;
   readonly length: number;
+  readonly peek?: Tuple3;
+  readonly message?: string;
+  readonly drive?: string;
+  private driveLabel: string;
 
   interactionFor(rat: Rat): Interaction | null {
-    if (rat.id !== 'boba' || !this.enabled || (this.done && !this.reusable)) return null;
+    if (rat.id !== 'boba' || !this.enabled) return null;
+    // Machines stay unlocked once hacked: after that it's just "take the controls".
+    if (this.drive && this.done) {
+      const d = near(rat, v3(...this.at), 1.5);
+      return d === null ? null : { action: 'ability', kind: 'drive', label: this.driveLabel, target: this.id, drive: this.drive, dist: d };
+    }
+    if (this.done && !this.reusable) return null;
     const d = near(rat, v3(...this.at), 1.5);
     if (d === null) return null;
-    return { action: 'ability', kind: 'hack', label: 'Hack', target: this.id, hackLength: this.length, dist: d };
+    return { action: 'ability', kind: 'hack', label: 'Hack', target: this.id, hackLength: this.length, dist: d, peek: this.peek, drive: this.drive };
   }
 
   onEvent(ev: GameEvent, g: GameAPI): void {
@@ -396,6 +426,7 @@ export class HackPanel extends Entity {
     this.done = true;
     g.fx({ fx: 'burst', s: 'hack', p: [this.at[0], this.at[1] + 0.8, this.at[2]], n: 24 });
     g.fx({ fx: 'sound', s: 'hackOk', p: this.at });
+    if (this.message) g.fx({ fx: 'toast', s: this.message, n: 3.5 });
     for (const t of this.targets) g.activate(t, true, ev.rat);
   }
 

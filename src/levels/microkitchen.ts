@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { v3 } from '../core/physics';
 import type { RatId } from '../core/types';
-import { Builder, type Tuple3 } from '../world/builder';
+import { Builder, worldBox, type Tuple3 } from '../world/builder';
 import type { Entity, GameAPI } from '../world/entity';
 import {
   Badge,
@@ -25,6 +25,7 @@ import {
 } from '../world/entities';
 import { Brewno, Valve } from '../world/boss';
 import { CrumbRush } from '../world/minigame';
+import { AirTube, Crane, Crate, Gate, SpinFan, TimedButton, WindZone } from '../world/mechanics';
 import { basic, labelTexture, terrazzoTexture, tileTexture, toon, windowViewTexture, woodTexture, stripeTexture } from '../render/materials';
 
 // CHAPTER 2 — THE MICROKITCHEN (Floor 14, Omnivex HQ)
@@ -36,7 +37,11 @@ import { basic, labelTexture, terrazzoTexture, tileTexture, toon, windowViewText
 //  S2  x  36..58   Cold brew station: ice cubes, two pressure plates, valve gate      (y = 6)
 //  S3  x  58..95   Stove burners, griddle flame wall (spray), wax vent (melt) + hack → sink bridge
 //  S4  x  95..114  Toaster: two levers at once (echo station for solo players)
-//  S5  x 114..142  BREWNO boss arena on the espresso bar                               (y = 5)
+//  S5  x 114..124  Back bar: timed button + floor-fan updraft up the ice machine  (y = 5)
+//  S6  x 124..151  Ice machine top: ride the ceiling fans across the gap          (y = 13)
+//  S7  x 151..194  Air handler: pull a crate onto a plate (side fan off), push the plug,
+//                  Boba hacks + steers the dish-rack crane, mail tube brings her over
+//  S8  x 194..222  BREWNO boss arena on the espresso bar                          (y = 5)
 
 export interface LevelInfo {
   id: string;
@@ -71,8 +76,8 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   b.solid('counter-c', [94, -1.5, -6], [114, 0, 5], wood, { texScale: 6 });
   // Counter front edge trim + cabinets below (visual drop)
   root.add(b.boxMesh([-16, -1.9, 4.9], [114, -1.5, 5.2], counterEdge));
-  root.add(b.boxMesh([-16, -32, 3.6], [142, -1.9, 4.9], cabinet, { texScale: 8 }));
-  for (let x = -14; x < 140; x += 7) {
+  root.add(b.boxMesh([-16, -32, 3.6], [222, -1.9, 4.9], cabinet, { texScale: 8 }));
+  for (let x = -14; x < 220; x += 7) {
     root.add(b.boxMesh([x, -14, 4.9], [x + 6.6, -2.4, 5.05], toon(0xb2c8d6)));
     const handle = b.boxMesh([x + 2.8, -4, 5.05], [x + 3.8, -3.6, 5.3], chrome);
     root.add(handle);
@@ -92,8 +97,9 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   b.solid('wall-vent-l', [82.6, 0, -7], [83.1, 0.62, -6], tiles);
   b.solid('wall-vent-r', [84.1, 0, -7], [84.6, 0.62, -6], tiles);
   b.solid('wall-vent-floor', [82.6, -1, -7], [84.6, 0, -6], tiles);
-  b.solid('wall-arena', [114, 5, -8], [142, 18, -7], tiles);
-  root.add(b.boxMesh([-16, 13, -7], [142, 36, -6.5], toon(0xece6dc)));
+  b.solid('wall-arena', [114, 5, -8], [222, 13, -7], tiles);
+  root.add(b.boxMesh([-16, 13, -7], [222, 36, -6.5], toon(0xece6dc)));
+  b.wall('wall-upper', [114, 13, -8], [222, 40, -6.5]);
   // Big window with the Bay view (the bridge is out there…)
   const win = new THREE.Mesh(new THREE.PlaneGeometry(56, 15), new THREE.MeshBasicMaterial({ map: windowViewTexture() }));
   win.position.set(40, 22, -6.45);
@@ -111,9 +117,9 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   }
   // World bounds
   b.wall('bound-left', [-17, -2, -12], [-16, 40, 8]);
-  b.wall('bound-right', [142, -2, -12], [143, 40, 8]);
+  b.wall('bound-right', [222, -2, -12], [223, 40, 8]);
   root.add(b.boxMesh([-17, -1.5, -7], [-16, 13, 5], tiles));
-  root.add(b.boxMesh([142, -1.5, -8], [143, 18, 6], tiles));
+  root.add(b.boxMesh([222, -1.5, -8], [223, 18, 6], tiles));
 
   // ===================================================================================
   // S0 — Counter start
@@ -181,7 +187,7 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   plate.position.set(8.2, 4.8, -4.6);
   root.add(plate);
   root.add(stickyNote(['vent →', '(Boba-sized)'], [8.25, 1.3, -2.48], 0, 0.9, '#ffc8e1'));
-  const ventPanel = new HackPanel('vent-panel', [9.3, 0, -5.75], ['locker-door']);
+  const ventPanel = new HackPanel('vent-panel', [9.3, 0, -5.75], ['locker-door'], { peek: [12.8, 2.5, 0], message: '🔓 Hacked! The Smart Snack Locker door is opening.' });
   ventPanel.section = 0;
   add(ventPanel);
   add(new DialogueTrigger('d-vent', [4, 0, -6], [11, 3, 5], [['boba', 'A vent. Rat-sized. Well… Boba-sized.'], ['boba', "There's a panel inside. Give me a second."]]));
@@ -251,7 +257,7 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   // Lift rails (decor)
   root.add(b.boxMesh([26.3, 0, -5.9], [26.5, 7.5, -5.6], chrome));
   root.add(b.boxMesh([28.1, 0, -5.9], [28.3, 7.5, -5.6], chrome));
-  const lever1 = new Lever('lift-lever', [33.5, 6, -4.2], ['lift'], 'latch', { yaw: Math.PI / 2, label: 'Power the lift' });
+  const lever1 = new Lever('lift-lever', [33.5, 6, -4.2], ['lift'], 'latch', { yaw: Math.PI / 2, label: 'Power the lift', peek: [27.3, 3, -3.5] });
   lever1.section = 1;
   add(lever1);
   root.add(stickyNote(['Bubble +', 'hot sauce =', 'UP ↑'], [31, 3.6, -5.98], 0, 1.6));
@@ -360,7 +366,7 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   const roomLight = new THREE.PointLight(0x46f0c8, 3, 6);
   roomLight.position.set(83.8, 1.2, -10.2);
   root.add(roomLight);
-  const sinkPanel = new HackPanel('sink-panel', [85.2, 0, -11.35], ['sink-bridge']);
+  const sinkPanel = new HackPanel('sink-panel', [85.2, 0, -11.35], ['sink-bridge'], { peek: [90, -1, 0], message: '🔓 Hacked! The dish-rack bridge is rising out of the sink.' });
   sinkPanel.section = 3;
   add(sinkPanel);
   add(new Badge('badge-wall', [81.8, 0.8, -10.3], 'Signal in the Walls', layers.signal));
@@ -451,46 +457,242 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   );
 
   // ===================================================================================
-  // S5 — BREWNO's espresso bar (top at y=5)
+  // S5 — The back bar: one rat presses the fan button, the other rides the updraft
   // ===================================================================================
-  b.solid('bar', [114, -1.5, -7], [142, 5, 6], toon(0x3b4a5a));
-  root.add(b.boxMesh([114, 4.85, -7], [142, 5.02, 6], toon(0xffffff, { map: woodTexture() }), { texScale: 6 }));
-  root.add(b.boxMesh([114, 4.6, 5.9], [142, 5.1, 6.2], counterEdge));
-  cp(new Checkpoint('cp5', 5, "BREWNO's Bar", [114.5, 5, -7], [116.5, 10, 6], { sourdough: [115.5, 5.05, -1.2], boba: [115.5, 5.05, 1.2] }));
+  const metal = toon(0xb8c0c8);
+  const dark = toon(0x30343c);
+  const hvac = toon(0xffffff, { map: stripeTexture('#a9b4bf', '#9ba7b3', 10) });
+  b.solid('backbar', [114, -1.5, -7], [132, 5, 6], toon(0x3b4a5a));
+  root.add(b.boxMesh([114, 4.85, -7], [124, 5.02, 6], metal));
+  root.add(b.boxMesh([114, 4.6, 5.9], [132, 5.1, 6.2], counterEdge));
+  cp(new Checkpoint('cp5', 5, 'The Back Bar', [114.5, 5, -7], [116.5, 10, 6], { sourdough: [115.5, 5.05, -1.2], boba: [115.5, 5.05, 1.2] }));
+  // Ice machine: 8m of stainless steel. The only way up is the floor fan's updraft.
+  b.solid('icemaker', [124, 5, -7], [132, 13, 6], toon(0xdfe5ea));
+  root.add(b.boxMesh([125.2, 6.2, 5.95], [130.8, 9.4, 6.15], dark));
+  const iceLabel = new THREE.Mesh(new THREE.PlaneGeometry(5, 1.2), new THREE.MeshBasicMaterial({ map: labelTexture('ICE-O-TRON', '#dfe5ea', '#30343c', 'now with fewer cubes') }));
+  iceLabel.position.set(128, 11.2, 6.02);
+  root.add(iceLabel);
+  // Floor-fan grate and the air column above it
+  root.add(b.boxMesh([119.8, 4.98, -1.5], [122.8, 5.04, 1.5], dark));
+  const updraft = new WindZone('updraft', [119.9, 5, -1.4], [122.7, 15.4, 1.4], [0, 9, 0], {
+    on: false,
+    solved: true,
+    fan: { at: [121.3, 5.08, 0], radius: 1.3, facing: 'up' },
+  });
+  updraft.section = 5;
+  add(updraft);
+  const fanBtn = new TimedButton('fan-button', [117.2, 5, -4.4], [], 7, { label: 'Press: floor fan on (7s)' });
+  fanBtn.section = 5;
+  add(fanBtn);
+  const fanLock = new Lever('fan-lock', [126.6, 13, -5.2], [], 'latch', { label: 'Lock the floor fan on', peek: [121.3, 9, 0] });
+  fanLock.section = 5;
+  add(fanLock);
+  add(new Gate('updraft-gate', (g) => !!g.entity<TimedButton>('fan-button')?.on || !!g.entity<Lever>('fan-lock')?.on, ['updraft']));
+  root.add(stickyNote(['FLOOR FAN', 'one presses →', 'one rides ↑'], [118.6, 8, -6.95], 0, 2.2, '#c8f0ff'));
+  add(
+    new DialogueTrigger('d-icemaker', [114.5, 5, -7], [119, 10, 6], [
+      ['sourdough', "There's an ice machine the size of a building in our way."],
+      ['boba', 'See the floor fan? One of us hits the button, the other rides the air up.'],
+      ['boba', "Whoever's on top: there's a switch up there to keep it running."],
+    ]),
+  );
+
+  // ===================================================================================
+  // S6 — Ceiling fans over the gap (ride the blades, jump when they line up)
+  // ===================================================================================
+  cp(new Checkpoint('cp6', 6, 'Ice Machine', [124.6, 13, -7], [126.4, 18, 6], { sourdough: [125.4, 13.05, -1.4], boba: [125.4, 13.05, 1.4] }));
+  [135.6, 141.6, 147.6].forEach((x, i) => {
+    const f = new SpinFan(`ceiling-fan${i}`, [x, i === 1 ? 13.6 : 13.2, 0], { radius: 2.8, speed: i % 2 ? -0.85 : 0.85, rod: 14 });
+    f.section = 6;
+    add(f);
+  });
+  root.add(stickyNote(['CEILING FANS', 'jump when the', 'blades line up'], [130.5, 15.5, -6.45], 0, 2.2, '#ffc8e1'));
+  add(
+    new DialogueTrigger('d-fans', [124.6, 13, -7], [131, 18, 6], [
+      ['boba', 'Ceiling fans. Spinning ceiling fans. Over a very long drop.'],
+      ['sourdough', 'Ride a blade, jump when the next one swings close. Easy.'],
+      ['boba', "You've never once said 'easy' and been right."],
+    ]),
+  );
+
+  // ===================================================================================
+  // S7 — The air handler
+  // ===================================================================================
+  // Three big HVAC cabinets with pits between them.
+  b.solid('ahu-a', [151, -1.5, -7], [157, 13, 6], hvac, { texScale: 6 });
+  b.solid('ahu-b', [166, -1.5, -7], [174, 13, 6], hvac, { texScale: 6 });
+  b.solid('ahu-c', [185, -1.5, -7], [194, 13, 6], hvac, { texScale: 6 });
+  for (const [x0, x1] of [
+    [151, 157],
+    [166, 174],
+    [185, 194],
+  ])
+    root.add(b.boxMesh([x0, 12.9, 5.9], [x1, 13.1, 6.15], dark));
+  cp(new Checkpoint('cp7', 7, 'The Air Handler', [151.2, 13, -7], [153, 18, 6], { sourdough: [152.1, 13.05, -0.6], boba: [152.1, 13.05, 1.6] }));
+
+  // (a) A side fan blows anyone off the joist — unless something heavy sits on its plate.
+  b.solid('joist', [157, 12.6, -0.6], [166, 13, 0.6], metal);
+  const sideFan = new WindZone('side-fan', [157, 12.4, -6.5], [166, 17, 6], [0, 0, 11], { fan: { at: [161.5, 15, -6.1], radius: 2.6, facing: '+z' } });
+  sideFan.section = 7;
+  add(sideFan);
+  const fanPlate = new PressurePlate('fan-plate', [154.6, 13, 3.6], 1.6);
+  fanPlate.section = 7;
+  add(fanPlate);
+  add(new Gate('side-fan-gate', (g) => !g.entity<PressurePlate>('fan-plate')?.pressed, ['side-fan']));
+  const crateMesh = new THREE.Group();
+  const crateBox = new THREE.Mesh(worldBox(1.8, 1.6, 1.8, 2), toon(0xc9a36b));
+  crateBox.castShadow = crateBox.receiveShadow = true;
+  const crateLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.7), new THREE.MeshBasicMaterial({ map: labelTexture('OAT MILK', '#c9a36b', '#3b2a14', '48 ct · HEAVY') }));
+  crateLabel.position.set(0, 0.2, 0.91);
+  crateMesh.add(crateBox, crateLabel);
+  const crate = new Crate('big-crate', [1.8, 1.6, 1.8], [154.6, 13, -6.1], {
+    axis: 'z',
+    from: -6.1,
+    to: 3.6,
+    heavy: true,
+    faces: [1],
+    mesh: crateMesh,
+    label: 'Grab the crate (heavy: pull it together)',
+  });
+  crate.section = 7;
+  add(crate);
+  root.add(stickyNote(['SIDE FAN OFF', 'while the plate', 'is pressed'], [153.2, 15.6, -6.45], 0, 2, '#fff0c8'));
+  add(
+    new DialogueTrigger('d-ahu', [151.2, 13, -7], [156, 18, 6], [
+      ['boba', "That fan will blow us straight off the beam."],
+      ['sourdough', 'The plate switches it off. Something heavy could sit on it…'],
+      ['boba', "That crate. It's jammed against the wall — we'll have to pull it out together."],
+    ]),
+  );
+
+  // (b) A plug the size of a couch powers the crane. Push it in together.
+  const plugMesh = new THREE.Group();
+  const plugBody = new THREE.Mesh(worldBox(1.2, 1.1, 1.4, 2), toon(0xf4f1ea));
+  plugBody.castShadow = plugBody.receiveShadow = true;
+  plugMesh.add(plugBody);
+  for (const dx of [-0.25, 0.25]) {
+    const prong = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.32, 0.6), chrome);
+    prong.position.set(dx, 0.05, -0.95);
+    plugMesh.add(prong);
+  }
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.6, 8), toon(0xf4f1ea));
+  cord.rotation.x = Math.PI / 2;
+  cord.position.set(0, -0.35, 1.4);
+  plugMesh.add(cord);
+  const plug = new Crate('plug', [1.2, 1.1, 1.4], [170, 13, -0.8], {
+    axis: 'z',
+    from: -0.8,
+    to: -6.3,
+    heavy: true,
+    faces: [1],
+    mesh: plugMesh,
+    targets: ['crane-panel'],
+    label: 'Grab the plug (heavy: push it in together)',
+  });
+  plug.section = 7;
+  add(plug);
+  root.add(b.boxMesh([169.3, 13.2, -7], [170.7, 14.4, -6.9], dark));
+  const plugged = new Logic('plug-logic', (g) => !!g.entity<Crate>('plug')?.fired, [], 0, (g) => {
+    g.fx({ fx: 'sound', s: 'hackOk', p: [170, 13.5, -6.5] });
+    g.fx({ fx: 'burst', s: 'hack', p: [170, 14, -6.3], n: 30 });
+    g.fx({ fx: 'say', s: '⚡ Crane powered. Boba: hack the panel to drive it.' });
+  });
+  plugged.section = 7;
+  add(plugged);
+  const cranePanel = new HackPanel('crane-panel', [172.6, 13, -5.6], [], {
+    drive: 'crane',
+    driveLabel: 'Drive the crane',
+    enabled: false,
+    message: '🕹️ Boba has the crane! Steer it across, under the duct.',
+  });
+  cranePanel.section = 7;
+  add(cranePanel);
+  root.add(signalLine([172.6, 13.8, -5.5], [175.4, 16, 0], layers.signal));
+
+  // (c) The dish-rack crane Boba steers across the gap, under a low duct.
+  const crane = new Crane('crane', [2.4, 0.4, 2.4], [175.4, 12.8, 0], { min: [175.4, 10.4, 0], max: [183.6, 16.4, 0] }, { cam: { yaw: Math.PI, pitch: 0.12, dist: 15 } });
+  crane.section = 7;
+  add(crane);
+  b.solid('duct-drop', [178.6, 13.7, -3], [180.6, 24, 3], hvac);
+  root.add(b.boxMesh([178.4, 13.5, -3.2], [180.8, 13.7, 3.2], dark));
+  root.add(stickyNote(['LOW DUCT', 'duck under it!'], [179.6, 15.5, 3.02], 0, 1.4, '#ffc8e1'));
+  add(
+    new DialogueTrigger('d-plug', [166.2, 13, -7], [170, 18, 6], [
+      ['sourdough', 'A plug the size of a couch. And a crane.'],
+      ['boba', "Push it in together. Then I'll hack the crane and drive you across."],
+    ]),
+  );
+
+  // (d) Far side: Sourdough powers the pneumatic mail tube that brings Boba over.
+  const tube = new AirTube(
+    'air-tube',
+    [
+      [171.6, 13.85, 4.3],
+      [170.2, 13.9, 4.3],
+      [169.2, 15.8, 4.3],
+      [170.4, 18.8, 4.3],
+      [175, 20, 4.3],
+      [184, 20, 4.3],
+      [188.4, 18, 4.3],
+      [189.6, 14.4, 4.3],
+    ],
+    { enabled: false, exit: [5, 3, 0] },
+  );
+  tube.section = 7;
+  add(tube);
+  const tubeLever = new Lever('tube-lever', [187.6, 13, -5.4], ['air-tube'], 'latch', { label: 'Power the mail tube', peek: [171, 14.5, 4.3] });
+  tubeLever.section = 7;
+  add(tubeLever);
+  root.add(stickyNote(['INTEROFFICE', 'MAIL TUBE', 'switch on: far side'], [168, 15.6, -6.45], 0, 2, '#c8f0ff'));
+  add(
+    new DialogueTrigger('d-tube', [185.2, 13, -7], [189, 18, 6], [
+      ['sourdough', "I'm across! How do you get over here?"],
+      ['boba', 'The mail tube. Find its power switch on your side.'],
+    ]),
+  );
+
+  // ===================================================================================
+  // S8 — BREWNO's espresso bar (top at y=5)
+  // ===================================================================================
+  const BX = 80; // the bar used to start at x=114; everything here is shifted along by BX
+  b.solid('bar', [114 + BX, -1.5, -7], [142 + BX, 5, 6], toon(0x3b4a5a));
+  root.add(b.boxMesh([114 + BX, 4.85, -7], [142 + BX, 5.02, 6], toon(0xffffff, { map: woodTexture() }), { texScale: 6 }));
+  root.add(b.boxMesh([114 + BX, 4.6, 5.9], [142 + BX, 5.1, 6.2], counterEdge));
+  cp(new Checkpoint('cp8', 8, "BREWNO's Bar", [114.5 + BX, 4, -7], [119 + BX, 18, 6], { sourdough: [115.5 + BX, 5.05, -1.2], boba: [115.5 + BX, 5.05, 1.2] }));
   // Machine body (solid)
-  root.add(Brewno.machineBody([124, 5, -7], [132, 11.5, -3]));
-  b.solid('brewno-body', [124, 5, -7], [132, 11.5, -3], null, { visible: false });
-  const valvePos = [v3(118.5, 5, -3.2), v3(137.5, 5, -3.2), v3(128, 5, 3.6)];
+  root.add(Brewno.machineBody([124 + BX, 5, -7], [132 + BX, 11.5, -3]));
+  b.solid('brewno-body', [124 + BX, 5, -7], [132 + BX, 11.5, -3], null, { visible: false });
+  const valvePos = [v3(118.5 + BX, 5, -3.2), v3(137.5 + BX, 5, -3.2), v3(128 + BX, 5, 3.6)];
   const panelPos: [Tuple3, number][] = [
-    [[118.5, 5, -6.2], 0],
-    [[137.5, 5, -6.2], 0],
-    [[130.6, 5, 4.6], Math.PI],
+    [[118.5 + BX, 5, -6.2], 0],
+    [[137.5 + BX, 5, -6.2], 0],
+    [[130.6 + BX, 5, 4.6], Math.PI],
   ];
   const valveIds = valvePos.map((_, i) => `valve${i}`);
   valvePos.forEach((p, i) => {
     const v = new Valve(valveIds[i], p, 'brewno');
-    v.section = 5;
+    v.section = 8;
     add(v);
     b.solid(`valve${i}-pipe`, [p.x - 0.45, p.y, p.z - 0.45], [p.x + 0.45, p.y + 1.45, p.z + 0.45], null, { visible: false });
     const panel = new HackPanel(`${valveIds[i]}:panel`, panelPos[i][0], [valveIds[i]], { yaw: panelPos[i][1], reusable: true, length: 5, enabled: false });
-    panel.section = 5;
+    panel.section = 8;
     add(panel);
     root.add(signalLine([panelPos[i][0][0], 5.8, panelPos[i][0][2]], [p.x, 6.4, p.z], layers.signal));
   });
   const boss = new Brewno(
     'brewno',
-    { min: v3(116.8, 4, -7), max: v3(142, 14, 6), floorY: 5, shoulder: v3(128, 12.2, -5), wand: v3(128, 5.45, -2.7) },
+    { min: v3(116.8 + BX, 4, -7), max: v3(142 + BX, 14, 6), floorY: 5, shoulder: v3(128 + BX, 12.2, -5), wand: v3(128 + BX, 5.45, -2.7) },
     valveIds,
   );
-  boss.section = 5;
+  boss.section = 8;
   add(boss);
   // Tip jar + cups decor
-  b.cylinder('tipjar', [139.5, 5, 4], 0.9, 2.2, glass, true);
+  b.cylinder('tipjar', [139.5 + BX, 5, 4], 0.9, 2.2, glass, true);
   const tips = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.8, 16), toon(0x7bc67b));
-  tips.position.set(139.5, 5.4, 4);
+  tips.position.set(139.5 + BX, 5.4, 4);
   root.add(tips);
-  root.add(stickyNote(['TIPS', '(not for rats)'], [139.5, 6.2, 4.92], 0, 0.9));
-  add(new DialogueTrigger('d-bar', [114.5, 5, -7], [117, 10, 6], [['sourdough', 'Is that… the espresso machine? Why is it looking at me?']]));
+  root.add(stickyNote(['TIPS', '(not for rats)'], [139.5 + BX, 6.2, 4.92], 0, 0.9));
+  add(new DialogueTrigger('d-bar', [114.5 + BX, 5, -7], [117 + BX, 10, 6], [['sourdough', 'Is that… the espresso machine? Why is it looking at me?']]));
 
   // ===================================================================================
   // Misc set dressing: plants, a laptop, a fruit bowl, ceiling lights
@@ -510,7 +712,7 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
   b.wall('plant0', [-15.1, 0, -5.7], [-12.9, 2.5, -3.5]);
   plant(57, 6, -4.8, 1);
   b.wall('plant1', [56.1, 6, -5.7], [57.9, 8.5, -3.9]);
-  plant(140.5, 5, -5.8, 1.1);
+  plant(220.5, 5, -5.8, 1.1);
   // Laptop (generic) with stickers
   const laptopBase = b.solid('laptop', [30, 0, -0.4], [33.4, 0.18, 1.8], toon(0xbfc5cc)).mesh!;
   void laptopBase;
@@ -537,7 +739,7 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
     root.add(o);
   }
   // Pendant lights above the counter
-  for (let x = -8; x < 140; x += 16) {
+  for (let x = -8; x < 220; x += 16) {
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 8, 6), toon(0x222222));
     cord.position.set(x, 32, 0);
     const shade = new THREE.Mesh(new THREE.ConeGeometry(1.4, 1.2, 20, 1, true), toon(0x2f3640, { side: THREE.DoubleSide }));
@@ -568,6 +770,9 @@ export function buildMicrokitchen(root: THREE.Group, b: Builder, add: (e: Entity
       'Cross the cold brew and hold BOTH pressure plates.',
       'Cross the stove, put out the griddle, and raise the sink bridge.',
       'Pop the toaster: pull both levers at the same moment.',
+      'Get up the ice machine: one rat presses the fan button, the other rides the updraft.',
+      'Ride the ceiling fans across: jump when the blades line up.',
+      'Pull the crate onto the plate, plug in the crane, then Boba drives Sourdough across.',
       'Defeat BREWNO: hack a valve open, then overheat it.',
     ],
     badgeIds: ['badge-mug', 'badge-jars', 'badge-wall'],

@@ -64,6 +64,11 @@ Each chapter has a gadget pair, a set piece, a boss, and 2–3 hidden competitiv
 - **Gadgets:** **Sourdough gets a Sriracha bottle** (heat blast: melts butter and wax, short backward jet boost). **Boba gets a sparkling-water can** (shake it to blow floating fizz bubbles that carry objects or rats and put out fires).
 - **Combo:** heat Boba's bubbles and they rise fast, which makes a two-rat elevator.
 - **Set pieces:** a cold-brew river, kombucha SCOBY bounce pads, a vertical climb up the snack wall, a vending-machine interior.
+- **Co-op machinery (built, between Toaster Alley and the boss):**
+  - *Back Bar:* one rat hits a 7-second floor-fan button while the other rides the updraft up the ice machine, then locks the fan on from the top.
+  - *Ice Machine:* ride flat-spinning ceiling-fan blades over a drop and jump when the blades line up.
+  - *Air Handler:* a side fan blows rats off a beam unless its plate is held down. Both rats pull a heavy oat-milk crate onto the plate, then push a couch-sized plug in to power a crane. Boba hacks the crane and steers it under a low duct while Sourdough rides; Sourdough switches on the interoffice mail tube to bring her over.
+  - Hacks now show what they did (the camera swings to the door/bridge), and "drive" hacks hand Boba a machine to steer.
 - **Boss:** **BREWNO**, a robotic barista arm. Phase 2 is latte-art platforms.
 - **Minigames:** claw machine, oat-milk-carton bowling.
 
